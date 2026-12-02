@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f0c">
+<title>iO Hub</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #0b0f0c; --panel: #141a16; --line: #243028; --text: #e8f0ea;
+    --dim: #8a9a8f; --accent: #5cf08a; --accent-ink: #062b12; --warn: #ffb454; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: env(safe-area-inset-top) 0 calc(72px + env(safe-area-inset-bottom)); }
+  header { padding: 18px 18px 6px; display: flex; align-items: center; justify-content: space-between; }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: .3px; }
+  header h1 span { color: var(--accent); }
+  #status { font-size: 13px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  #status i { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); display: inline-block; }
+  #status.ok i { background: var(--accent); }
+  #status.warn i { background: var(--warn); }
+  main { padding: 6px 14px; }
+  section { display: none; }
+  section.active { display: block; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin: 10px 0; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > * { flex: 1; }
+  select, input, textarea {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px; font: inherit;
+  }
+  textarea { min-height: 84px; resize: vertical; }
+  label.small { font-size: 12px; color: var(--dim); display: block; margin-bottom: 4px; }
+  button {
+    font: inherit; font-weight: 600; border: 1px solid var(--line); background: #1c241f; color: var(--text);
+    border-radius: 12px; padding: 12px 14px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  button:active { transform: scale(.98); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.swap { flex: 0 0 46px; padding: 10px 0; }
+  .big { width: 100%; padding: 20px; font-size: 18px; border-radius: 16px; margin-top: 8px; }
+  .big.live { background: var(--bad); border-color: var(--bad); color: #fff; animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { opacity: .75; } }
+  #interim { min-height: 24px; color: var(--dim); font-style: italic; margin-top: 10px; }
+  #showText { font-size: 28px; line-height: 1.3; font-weight: 700; min-height: 0; margin-top: 10px; }
+  #showText:empty { display: none; }
+  .log { list-style: none; margin: 0; padding: 0; }
+  .log li { border-top: 1px solid var(--line); padding: 10px 2px; }
+  .log li:first-child { border-top: 0; }
+  .log .src { color: var(--dim); font-size: 14px; }
+  .log .dst { font-size: 17px; }
+  .log .meta { font-size: 11px; color: var(--dim); margin-top: 2px; }
+  .hint { font-size: 13px; color: var(--dim); margin: 8px 0 0; }
+  .toggle { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; gap: 12px; }
+  .toggle input { width: auto; transform: scale(1.3); }
+  .preview { font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; background: #000; color: var(--accent);
+    border-radius: 10px; padding: 10px; white-space: pre; overflow-x: auto; border: 1px solid var(--line); }
+  nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--panel);
+    border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  nav button { flex: 1; border: 0; border-radius: 0; background: none; color: var(--dim); padding: 14px 0 12px; font-size: 13px; }
+  nav button.active { color: var(--accent); }
+  nav button b { display: block; font-size: 20px; line-height: 1; margin-bottom: 4px; }
+  #toast { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); background: #000; color: var(--text);
+    border: 1px solid var(--line); padding: 10px 14px; border-radius: 12px; font-size: 14px; opacity: 0;
+    transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>iO <span>Hub</span></h1>
+  <div id="status"><i></i><span>…</span></div>
+</header>
+
+<main>
+  <!-- TRANSLATE -->
+  <section id="tab-translate" class="active">
+    <div class="card">
+      <h2>Languages</h2>
+      <div class="row">
+        <div><label class="small">They speak</label><select id="langThem"></select></div>
+        <button class="swap" id="swapLangs" title="Swap">⇄</button>
+        <div><label class="small">I read</label><select id="langMe"></select></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Conversation</h2>
+      <button class="big primary" id="btnListen">🎧 Listen to them</button>
+      <button class="big" id="btnSpeak">🎤 I'll speak (show them)</button>
+      <div id="interim"></div>
+      <div id="showText"></div>
+      <p class="hint">Their speech is translated and sent to your glasses. When you speak, the translation shows here in large text, and is read aloud if that's turned on in Settings.</p>
+    </div>
+
+    <div class="card">
+      <h2>Type to translate</h2>
+      <textarea id="typeText" placeholder="Type or paste in either language…"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button id="btnTypeToMe">→ Into mine</button>
+        <button id="btnTypeToThem">→ Into theirs</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row"><h2 style="margin:0">History</h2><button id="clearLog" style="flex:0 0 auto;padding:6px 10px;font-size:13px">Clear</button></div>
+      <ul class="log" id="log"></ul>
+    </div>
+  </section>
+
+  <!-- SEND -->
+  <section id="tab-send">
+    <div class="card">
+      <h2>Send to glasses</h2>
+      <input id="sendTitle" placeholder="Title (optional)">
+      <textarea id="sendText" style="margin-top:8px" placeholder="Anything: a shopping list, a reminder, notes for a talk…"></textarea>
+      <button class="big primary" id="btnSend">Send ➜ glasses</button>
+      <p class="hint">Long text is split into chunks that fit the glasses display (set the size under Settings).</p>
+    </div>
+    <div class="card">
+      <h2>Remind me in…</h2>
+      <div class="row">
+        <input id="remindText" placeholder="e.g. Check the oven">
+        <select id="remindMins" style="flex:0 0 96px">
+          <option value="1">1 min</option><option value="5">5 min</option><option value="10" selected>10 min</option>
+          <option value="15">15 min</option><option value="25">25 min</option><option value="30">30 min</option>
+          <option value="45">45 min</option><option value="60">1 hr</option>
+        </select>
+      </div>
+      <button class="big" id="btnRemind">⏱ Set reminder</button>
+      <p class="hint">Keep iO Hub open in the background. Android may pause it if it's closed for a long time.</p>
+      <ul class="log" id="timers"></ul>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings">
+    <div class="card">
+      <h2>Setup</h2>
+      <button class="big primary" id="btnPerm">Allow notifications</button>
+      <button class="big" id="btnTest">Send test to glasses</button>
+      <p class="hint">If the test shows on your phone but not your glasses, open the RayNeo app and turn on notification mirroring for <b>iO Hub</b> (or for <b>Chrome</b> if you didn't install the app).</p>
+    </div>
+
+    <div class="card">
+      <h2>Glasses display</h2>
+      <div class="row">
+        <div><label class="small">Chars per line</label><input type="number" id="setWidth" min="10" max="200"></div>
+        <div><label class="small">Lines per note</label><input type="number" id="setLines" min="1" max="10"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <div><label class="small">Gap between chunks (s)</label><input type="number" id="setGap" min="0" max="20" step="0.5"></div>
+        <div><label class="small">Auto-clear after (s, 0 = never)</label><input type="number" id="setClear" min="0" max="3600"></div>
+      </div>
+      <label class="small" style="margin-top:10px">How a note is chunked</label>
+      <div class="preview" id="preview"></div>
+    </div>
+
+    <div class="card">
+      <h2>Translation</h2>
+      <label class="small">Translation service</label>
+      <select id="setProvider">
+        <option value="auto">Auto (on-device if available, then Google, then MyMemory)</option>
+        <option value="google">Google Translate (free endpoint)</option>
+        <option value="mymemory">MyMemory</option>
+        <option value="builtin">Chrome on-device only</option>
+      </select>
+      <div class="toggle"><span>Show the original text under the translation</span><input type="checkbox" id="setOriginal"></div>
+      <div class="toggle"><span>Read my translated speech aloud</span><input type="checkbox" id="setTTS"></div>
+      <div class="toggle"><span>Keep screen awake while listening</span><input type="checkbox" id="setWake"></div>
+      <div class="toggle"><span>Silent notifications (try off if the glasses miss notes)</span><input type="checkbox" id="setSilent"></div>
+    </div>
+    <p class="hint" style="text-align:center">iO Hub · runs entirely on your phone</p>
+  </section>
+</main>
+
+<nav>
+  <button data-tab="translate" class="active"><b>🗣</b>Translate</button>
+  <button data-tab="send"><b>✉️</b>Send</button>
+  <button data-tab="settings"><b>⚙️</b>Settings</button>
+</nav>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
