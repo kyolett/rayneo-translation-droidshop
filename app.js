@@ -226,7 +226,7 @@ function setButtons() {
 }
 
 function startRec(which) {
-  if (!SR) { toast('Speech recognition is not available. Use Chrome on Android.'); return; }
+  if (!SR) { toast('Speech recognition is not available here. Use Chrome on Android.'); micStatus('This browser has no speech recognition.', true); return; }
   stopRec();
   mode = which;
   const lang = which === 'them' ? S.them : S.me;
@@ -246,24 +246,45 @@ function startRec(which) {
     $('interim').textContent = interim;
     if (which === 'them' && S.live && interim.trim()) liveInterim(interim.trim());
   };
+  // Show what the speech engine is doing, so problems are visible instead of silent.
+  rec.onstart = () => micStatus('mic on, waiting for speech…');
+  rec.onaudiostart = () => micStatus('hearing audio…');
+  rec.onspeechstart = () => micStatus('speech detected…');
   rec.onerror = (e) => {
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { toast('Microphone blocked. Allow it for this site.'); stopRec(); }
-    else if (e.error === 'language-not-supported') { toast('Speech for ' + langBySr(lang).name + ' isn\'t available on this phone.'); stopRec(); }
+    const why = {
+      'not-allowed': 'Microphone blocked. Allow the mic for this app in Android Settings → Apps → iO Hub (or Chrome) → Permissions.',
+      'service-not-allowed': 'Speech recognition is blocked. Check that the Google app is installed and enabled.',
+      'language-not-supported': 'Speech for ' + langBySr(lang).name + ' isn\'t available on this phone.',
+      'network': 'Speech recognition needs internet (no connection to Google\'s speech service).',
+      'audio-capture': 'No microphone found, or another app is using it.',
+      'no-speech': 'No speech heard. Still listening…',
+      'aborted': 'Stopped.',
+    }[e.error] || ('Speech error: ' + e.error);
+    micStatus(why, e.error !== 'no-speech' && e.error !== 'aborted');
+    if (['not-allowed', 'service-not-allowed', 'language-not-supported', 'audio-capture'].includes(e.error)) { toast(why, 5000); stopRec(); }
+    if (e.error === 'network') { rec._backoff = 2000; }
   };
   rec.onend = () => {
     const r = rec;
     // "them" mode keeps listening; "me" mode stops after one sentence.
-    if (mode === 'them' && r) setTimeout(() => { if (mode === 'them' && rec === r) try { r.start(); } catch {} }, 200);
+    if (mode === 'them' && r) {
+      const wait = r._backoff || 250; r._backoff = 0;
+      setTimeout(() => { if (mode === 'them' && rec === r) try { r.start(); } catch (e) { micStatus('Could not restart the mic: ' + e.message, true); } }, wait);
+    }
     else if (mode === 'me') { mode = null; setButtons(); holdWake(false); }
   };
   try { rec.start(); } catch (e) { toast('Could not start the mic: ' + e.message); mode = null; }
   setButtons(); holdWake(true);
   $('interim').textContent = which === 'them' ? 'Listening for ' + langBySr(lang).name + '…' : 'Speak now in ' + langBySr(lang).name + '…';
 }
+function micStatus(msg, bad = false) {
+  const el = $('micStatus'); if (!el) return;
+  el.textContent = msg; el.style.color = bad ? 'var(--bad)' : 'var(--dim)';
+}
 function stopRec() {
   const r = rec; mode = null; rec = null;
   if (r) { r.onend = null; try { r.abort(); } catch {} }
-  setButtons(); holdWake(false); $('interim').textContent = '';
+  setButtons(); holdWake(false); $('interim').textContent = ''; micStatus('');
 }
 
 async function handleFinal(text, which) {
