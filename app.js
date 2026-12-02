@@ -32,10 +32,14 @@ const langBySr = (sr) => LANGS.find((l) => l.sr === sr) || LANGS[0];
 // ---------- settings ----------
 const DEFAULTS = {
   them: 'vi-VN', me: 'en-US',
-  width: 70, lines: 2, gap: 1.5, clear: 45,
+  width: 70, lines: 2, gap: 1.5, clear: 0,
   provider: 'auto', original: false, tts: true, wake: true, silent: false,
+  live: true, liveMs: 500,
+  v: 2,
 };
 const S = Object.assign({}, DEFAULTS, load('settings', {}));
+// v2: notes stay on the glasses (clearing a phone notification also removes it from the glasses)
+if (!(S.v >= 2)) { S.clear = 0; S.v = 2; }
 const saveSettings = () => store('settings', S);
 
 function load(k, d) { try { return JSON.parse(localStorage.getItem('iohub.' + k)) ?? d; } catch { return d; } }
@@ -74,8 +78,8 @@ async function askPermission() {
   toast(p === 'granted' ? 'Notifications allowed ✓' : 'Notifications not allowed. Check Android settings.');
 }
 
-// Word-wrap text into lines of `width`, then group `lines` lines per chunk.
-function chunkText(text, width = S.width, lines = S.lines) {
+// Word-wrap text into lines of at most `width` characters.
+function wrapLines(text, width = S.width) {
   const words = String(text).replace(/\s+/g, ' ').trim().split(' ');
   const out = []; let cur = '';
   for (let w of words) {
@@ -88,26 +92,38 @@ function chunkText(text, width = S.width, lines = S.lines) {
     else { out.push(cur); cur = w; }
   }
   if (cur) out.push(cur);
-  const chunks = [];
-  for (let i = 0; i < out.length; i += lines) chunks.push(out.slice(i, i + lines).join('\n'));
-  return chunks.length ? chunks : [''];
+  return out.length ? out : [''];
+}
+
+// Split text into glasses "cards", glasses-hub style: the content itself goes in the
+// notification title (line 1) and body (the following lines), with no labels or counters.
+// If a heading is given, it stays as the title and the text fills the body.
+function makeCards(text, heading = '') {
+  const lines = wrapLines(text);
+  const cards = [];
+  if (heading) {
+    const per = Math.max(1, S.lines);
+    for (let i = 0; i < lines.length; i += per) cards.push({ title: heading, body: lines.slice(i, i + per).join('\n') });
+  } else {
+    const per = Math.max(1, S.lines - 1); // body lines under the title line
+    for (let i = 0; i < lines.length; i += 1 + per) cards.push({ title: lines[i], body: lines.slice(i + 1, i + 1 + per).join('\n') });
+  }
+  return cards;
 }
 
 let noteSeq = 0;
 // Send text to the glasses as one or more notifications.
-async function toGlasses(title, text) {
+async function toGlasses(heading, text) {
   if (Notification.permission !== 'granted') { toast('Allow notifications first (Settings tab)'); return false; }
   const reg = swReg || (await navigator.serviceWorker.ready);
-  const chunks = chunkText(text);
-  for (let i = 0; i < chunks.length; i++) {
+  const cards = makeCards(text, heading);
+  for (let i = 0; i < cards.length; i++) {
     const tag = 'iohub-' + Date.now() + '-' + (noteSeq++);
-    const t = chunks.length > 1 ? `${title} (${i + 1}/${chunks.length})` : title;
-    await reg.showNotification(t, {
-      body: chunks[i], tag, icon: 'icon-192.png', badge: 'icon-192.png',
-      silent: !!S.silent, data: { created: Date.now() },
+    await reg.showNotification(cards[i].title, {
+      body: cards[i].body, tag, silent: !!S.silent, data: { created: Date.now() },
     });
     if (S.clear > 0) setTimeout(() => closeTag(tag), S.clear * 1000);
-    if (i < chunks.length - 1) await sleep(S.gap * 1000);
+    if (i < cards.length - 1) await sleep(S.gap * 1000);
   }
   return true;
 }
@@ -122,17 +138,26 @@ async function viaBuiltin(text, sl, tl) {
   const s = sl.split('-')[0], t = tl.split('-')[0];
   const key = s + '>' + t;
   if (!builtinCache[key]) {
-    const avail = await Translator.availability({ sourceLanguage: s, targetLanguage: t });
+    const avail = await withTimeout(Translator.availability({ sourceLanguage: s, targetLanguage: t }), 1000);
     if (avail === 'unavailable') throw new Error('pair unavailable on-device');
-    builtinCache[key] = await Translator.create({ sourceLanguage: s, targetLanguage: t });
+    builtinCache[key] = await withTimeout(Translator.create({ sourceLanguage: s, targetLanguage: t }), 5000);
   }
   return builtinCache[key].translate(text);
 }
+// Chrome's on-device translator check can hang on some devices, so give it a short timeout
+// and remember the answer per language pair (live captions translate many times a second).
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+const builtinReadyCache = {};
 async function builtinReady(sl, tl) {
+  const key = sl + '>' + tl;
+  if (key in builtinReadyCache) return builtinReadyCache[key];
+  let ok = false;
   try {
-    if (!('Translator' in self)) return false;
-    return (await Translator.availability({ sourceLanguage: sl.split('-')[0], targetLanguage: tl.split('-')[0] })) === 'available';
-  } catch { return false; }
+    if ('Translator' in self) {
+      ok = (await withTimeout(Translator.availability({ sourceLanguage: sl.split('-')[0], targetLanguage: tl.split('-')[0] }), 1000)) === 'available';
+    }
+  } catch { ok = false; }
+  return (builtinReadyCache[key] = ok);
 }
 async function viaGoogle(text, sl, tl) {
   const u = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=${encodeURIComponent(text)}`;
@@ -219,6 +244,7 @@ function startRec(which) {
       else interim += r[0].transcript;
     }
     $('interim').textContent = interim;
+    if (which === 'them' && S.live && interim.trim()) liveInterim(interim.trim());
   };
   rec.onerror = (e) => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { toast('Microphone blocked. Allow it for this site.'); stopRec(); }
@@ -242,6 +268,7 @@ function stopRec() {
 
 async function handleFinal(text, which) {
   if (!text) return;
+  if (which === 'them' && S.live) liveStop();
   const from = which === 'them' ? S.them : S.me;
   const to = which === 'them' ? S.me : S.them;
   const dir = `${langBySr(from).tr.toUpperCase()}→${langBySr(to).tr.toUpperCase()}`;
@@ -249,15 +276,73 @@ async function handleFinal(text, which) {
     const { text: out, via } = await translate(text, from, to);
     addLog(text, out, dir, via);
     if (which === 'them') {
-      await toGlasses(dir, S.original ? `${out}\n(${text})` : out);
+      const shown = S.original ? `${out} (${text})` : out;
+      if (S.live) await liveFinal(shown); else await toGlasses('', shown);
     } else {
       $('showText').textContent = out;
       if (S.tts) speak(out, to);
     }
   } catch (e) {
     toast('Translation failed: ' + e.message);
-    if (which === 'them') toGlasses(dir + ' (untranslated)', text);
+    if (which === 'them') { if (S.live) await liveFinal(text); else toGlasses('', text); }
   }
+}
+
+// ---------- live captions ----------
+// While they're talking, one notification is updated in place with the translation so far
+// (same tag, no sound), so words appear on the glasses as they speak. When the sentence ends,
+// that card gets the final translation and the next sentence starts a new card.
+let liveSeq = 0, liveTimer = null, liveBusy = false, livePending = '', liveShown = '', liveFinalSeq = -1, livePostedSeq = -1;
+const liveTag = () => 'iohub-live-' + liveSeq;
+
+function liveInterim(text) {
+  livePending = text;
+  if (!liveTimer) liveTimer = setTimeout(liveFlush, S.liveMs);
+}
+async function liveFlush() {
+  liveTimer = null;
+  const text = livePending, seq = liveSeq;
+  if (!text) return;
+  if (liveBusy) { liveTimer = setTimeout(liveFlush, 150); return; }
+  liveBusy = true;
+  try {
+    const { text: out } = await translate(text, S.them, S.me);
+    if (seq === liveSeq && seq !== liveFinalSeq) await showLive(out, false);
+  } catch (e) { console.warn('live', e); }
+  finally { liveBusy = false; }
+}
+// Show the newest part of the text (the last card's worth of lines), like scrolling captions.
+async function showLive(text, final) {
+  if (Notification.permission !== 'granted') return;
+  const lines = wrapLines(text);
+  const tail = lines.slice(-Math.max(1, S.lines));
+  const title = tail[0] || '…', body = tail.slice(1).join('\n');
+  const key = title + '|' + body;
+  if (!final && key === liveShown) return;
+  liveShown = key;
+  const reg = swReg || (await navigator.serviceWorker.ready);
+  // The first post of a sentence is a normal notification (so the RayNeo app picks it up);
+  // later updates to the same card are silent so the phone doesn't buzz on every word.
+  const first = livePostedSeq !== liveSeq;
+  livePostedSeq = liveSeq;
+  await reg.showNotification(title, {
+    body, tag: liveTag(), renotify: false, silent: first ? !!S.silent : true, data: { created: Date.now() },
+  });
+}
+function liveStop() {
+  clearTimeout(liveTimer); liveTimer = null; livePending = '';
+  liveFinalSeq = liveSeq;
+}
+async function liveFinal(text) {
+  const cards = makeCards(text);
+  if (cards.length <= 1) {
+    await showLive(text, true);
+  } else {
+    // Long sentence: put its first card in the live slot and add the rest as normal notes.
+    await showLive(cards[0].title + ' ' + cards[0].body, true);
+    await toGlasses('', cards.slice(1).map((c) => c.title + ' ' + c.body).join(' '));
+  }
+  liveSeq++; liveShown = '';
 }
 
 function speak(text, lang) {
@@ -279,7 +364,7 @@ async function typed(toThem) {
     const { text: out, via } = await translate(text, from, to);
     addLog(text, out, dir, via);
     if (toThem) { $('showText').textContent = out; if (S.tts) speak(out, to); }
-    else await toGlasses(dir, out);
+    else await toGlasses('', out);
     toast(toThem ? 'Shown on screen' : 'Sent to glasses');
   } catch (e) { toast('Translation failed: ' + e.message); }
 }
@@ -290,7 +375,7 @@ const live = {};
 function scheduleTimer(t) {
   const ms = t.at - Date.now();
   live[t.id] = setTimeout(async () => {
-    await toGlasses('⏰ Reminder', t.text);
+    await toGlasses('', '⏰ ' + t.text);
     timers = timers.filter((x) => x.id !== t.id); store('timers', timers); renderTimers();
   }, Math.max(0, ms));
 }
@@ -310,8 +395,8 @@ function addTimer() {
 // ---------- settings UI ----------
 function renderPreview() {
   const sample = 'Xin chào! Hôm nay bạn thế nào? → Hello! How are you today? This is a sample of how long text gets split into chunks for your glasses.';
-  const chunks = chunkText(sample);
-  $('preview').textContent = chunks.map((c, i) => `[${i + 1}/${chunks.length}]\n${c}`).join('\n\n');
+  const cards = makeCards(sample);
+  $('preview').textContent = cards.map((c, i) => `Card ${i + 1}\n${c.title}${c.body ? '\n' + c.body : ''}`).join('\n\n');
 }
 function bindSettings() {
   const num = (id, key) => { const el = $(id); el.value = S[key]; el.onchange = () => { S[key] = +el.value || DEFAULTS[key]; saveSettings(); renderPreview(); }; };
@@ -319,7 +404,7 @@ function bindSettings() {
   num('setWidth', 'width'); num('setLines', 'lines'); num('setGap', 'gap');
   const c = $('setClear'); c.value = S.clear; c.onchange = () => { S.clear = Math.max(0, +c.value || 0); saveSettings(); };
   const p = $('setProvider'); p.value = S.provider; p.onchange = () => { S.provider = p.value; saveSettings(); };
-  chk('setOriginal', 'original'); chk('setTTS', 'tts'); chk('setWake', 'wake'); chk('setSilent', 'silent');
+  chk('setOriginal', 'original'); chk('setLive', 'live'); chk('setTTS', 'tts'); chk('setWake', 'wake'); chk('setSilent', 'silent');
   renderPreview();
 }
 function bindLangs() {
@@ -329,6 +414,19 @@ function bindLangs() {
   a.onchange = () => { S.them = a.value; saveSettings(); if (mode) startRec(mode); };
   b.onchange = () => { S.me = b.value; saveSettings(); if (mode) startRec(mode); };
   $('swapLangs').onclick = () => { [S.them, S.me] = [S.me, S.them]; a.value = S.them; b.value = S.me; saveSettings(); if (mode) startRec(mode); };
+}
+
+// ---------- install as an app ----------
+// Installed (WebAPK), notifications come from "iO Hub". In a Chrome tab they come from "Chrome".
+let installEvt = null;
+const isInstalled = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: minimal-ui)').matches;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; updateInstall(); });
+window.addEventListener('appinstalled', () => { installEvt = null; updateInstall(); toast('Installed ✓ Open iO Hub from your home screen.'); });
+function updateInstall() {
+  const card = $('installCard'); if (!card) return;
+  card.hidden = isInstalled();
+  $('btnInstall').hidden = !installEvt;
+  $('installManual').hidden = !!installEvt;
 }
 
 // ---------- wire up ----------
@@ -347,10 +445,12 @@ function init() {
   $('btnTypeToThem').onclick = () => typed(true);
   $('clearLog').onclick = () => { history = []; store('history', history); renderLog(); };
   $('btnPerm').onclick = askPermission;
-  $('btnTest').onclick = () => toGlasses('iO Hub', 'Test ✓ If you can read this on your glasses, you\'re all set.');
+  $('btnInstall').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; updateInstall(); };
+  updateInstall();
+  $('btnTest').onclick = () => toGlasses('', 'Test ✓ If you can read this on your glasses, you\'re all set.');
   $('btnSend').onclick = async () => {
     const text = $('sendText').value.trim(); if (!text) return;
-    if (await toGlasses($('sendTitle').value.trim() || 'Note', text)) toast('Sent');
+    if (await toGlasses($('sendTitle').value.trim(), text)) toast('Sent');
   };
   $('btnRemind').onclick = addTimer;
   $('timers').onclick = (e) => {

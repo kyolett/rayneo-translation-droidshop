@@ -1,5 +1,5 @@
 // iO Hub service worker: caches the app for offline use and shows notifications.
-const CACHE = 'iohub-v1';
+const CACHE = 'iohub-v2';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

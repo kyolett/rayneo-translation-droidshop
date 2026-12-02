@@ -27,6 +27,7 @@
   section { display: none; }
   section.active { display: block; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin: 10px 0; }
+  .card.install { border-color: var(--warn); }
   .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim); margin: 0 0 10px; font-weight: 600; }
   .row { display: flex; gap: 8px; align-items: center; }
   .row > * { flex: 1; }
@@ -80,6 +81,12 @@
 <main>
   <!-- TRANSLATE -->
   <section id="tab-translate" class="active">
+    <div class="card install" id="installCard" hidden>
+      <h2>Install iO Hub first</h2>
+      <p class="hint" style="margin-top:0">Right now notes reach your glasses as <b>Chrome</b> notifications. Install the app so they come from <b>iO Hub</b> instead, then turn on iO Hub in the RayNeo app's notification settings.</p>
+      <button class="big primary" id="btnInstall" hidden>⬇ Install app</button>
+      <p class="hint" id="installManual">In Chrome, tap <b>⋮</b> → <b>Install app</b>. If you only see "Add to Home screen", update Chrome and reload this page. Then open iO Hub from the home screen icon, not from Chrome.</p>
+    </div>
     <div class="card">
       <h2>Languages</h2>
       <div class="row">
@@ -95,7 +102,7 @@
       <button class="big" id="btnSpeak">🎤 I'll speak (show them)</button>
       <div id="interim"></div>
       <div id="showText"></div>
-      <p class="hint">Their speech is translated and sent to your glasses. When you speak, the translation shows here in large text, and is read aloud if that's turned on in Settings.</p>
+      <p class="hint">Their speech is translated live onto your glasses as they talk. When you speak, the translation shows here in large text, and is read aloud if that's turned on in Settings.</p>
     </div>
 
     <div class="card">
@@ -151,13 +158,14 @@
       <h2>Glasses display</h2>
       <div class="row">
         <div><label class="small">Chars per line</label><input type="number" id="setWidth" min="10" max="200"></div>
-        <div><label class="small">Lines per note</label><input type="number" id="setLines" min="1" max="10"></div>
+        <div><label class="small">Lines per card</label><input type="number" id="setLines" min="1" max="10"></div>
       </div>
       <div class="row" style="margin-top:8px">
         <div><label class="small">Gap between chunks (s)</label><input type="number" id="setGap" min="0" max="20" step="0.5"></div>
-        <div><label class="small">Auto-clear after (s, 0 = never)</label><input type="number" id="setClear" min="0" max="3600"></div>
+        <div><label class="small">Remove after (s, 0 = keep)</label><input type="number" id="setClear" min="0" max="3600"></div>
       </div>
-      <label class="small" style="margin-top:10px">How a note is chunked</label>
+      <p class="hint">Removing a note from the phone also removes it from the glasses, so 0 (keep) is recommended.</p>
+      <label class="small" style="margin-top:10px">How text is split into cards</label>
       <div class="preview" id="preview"></div>
     </div>
 
@@ -170,7 +178,8 @@
         <option value="mymemory">MyMemory</option>
         <option value="builtin">Chrome on-device only</option>
       </select>
-      <div class="toggle"><span>Show the original text under the translation</span><input type="checkbox" id="setOriginal"></div>
+      <div class="toggle"><span>Live captions: words appear while they're still talking</span><input type="checkbox" id="setLive"></div>
+      <div class="toggle"><span>Show the original text after the translation</span><input type="checkbox" id="setOriginal"></div>
       <div class="toggle"><span>Read my translated speech aloud</span><input type="checkbox" id="setTTS"></div>
       <div class="toggle"><span>Keep screen awake while listening</span><input type="checkbox" id="setWake"></div>
       <div class="toggle"><span>Silent notifications (try off if the glasses miss notes)</span><input type="checkbox" id="setSilent"></div>
